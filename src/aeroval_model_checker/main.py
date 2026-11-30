@@ -12,6 +12,7 @@ from aeroval_model_checker.utils import (
     init_pya,
     try_read,
     check_modeldata,
+    write_report,
 )
 
 app = typer.Typer()
@@ -41,6 +42,13 @@ def main(
             help="If strict everything will be check, even things that might be okay...",
         ),
     ] = False,
+    report_dir: Annotated[
+        Path,
+        typer.Option(
+            "--report-dir",
+            help="Folder where a UTC-timestamped JSON report of the per-file xarray check results is written",
+        ),
+    ] = Path("reports"),
 ):
 
     success = True
@@ -93,17 +101,20 @@ def main(
 
     # Read modelfiles with xarray
     print(":recycling_symbol: Checking Model Files with Xarray")
+    file_errors: dict[str, list[str]] = {}
     for model in model_files:
         if verbose:
             print_debug(f"Checking file {model.stem}")
 
-        error = check_modeldata(model, strict)
+        errors = check_modeldata(model, strict)
+        file_errors[model.name] = errors
 
-        if error != "":
-            print_error(error)
+        for error in errors:
+            print_error(f"{model.name}: {error}")
             success = False
-            if strict:
-                return
+        if errors and strict:
+            break
+    write_report(report_dir, model_dir, file_errors)
     if not success:
         print_error("Check failed due to the above errors")
         return
@@ -116,6 +127,7 @@ def main(
 
     if error != "":
         print_error(f"Failed to initial pyaerocom reader due to error: {error}")
+        return
 
     if verbose:
         print_debug(f"{reader}")

@@ -9,7 +9,11 @@ dependencies = [
     "rich>=14.3.2",
     "typer>=0.21.1",
     "xarray>=2026.1.0",
+    "attrs>=23.0.0",
 ]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "pylint", "flake8", "mypy", "codespell", "complexipy"]
 
 
 [project.scripts]
