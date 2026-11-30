@@ -1,25 +1,33 @@
+import numpy as np
 import typer
 from typing import Annotated
 from pathlib import Path
 from rich import print
 import pyaerocom as pya
 
+from aeroval_model_checker.emep import (
+    check_emep_file,
+    check_emep_folder_consistency,
+    find_emep_files,
+    read_emep_variables,
+)
 from aeroval_model_checker.utils import (
     print_error,
     print_success,
     filename_checker,
     print_debug,
+    print_warning,
     init_pya,
     try_read,
     check_modeldata,
     write_report,
 )
 
-app = typer.Typer()
+app = typer.Typer(help="Check model files before running them in pyaerocom.", no_args_is_help=True)
 
 
 @app.command()
-def main(
+def aerocom(
     model_dir: Annotated[
         Path,
         typer.Argument(
@@ -50,7 +58,7 @@ def main(
         ),
     ] = Path("reports"),
 ):
-
+    """Check aerocom3 model files (aerocom3_MODEL_VAR_LAYER_YEAR_FREQ.nc)."""
     success = True
     # Checking model directory
     print(":recycling_symbol: Looking for Models:")
@@ -157,6 +165,86 @@ def main(
     print_success(
         "Everything worked! File is still not guaranteed to work, but the chances have increased :fireworks:"
     )
+
+
+@app.command()
+def emep(
+    model_dir: Annotated[
+        Path,
+        typer.Argument(
+            help="Folder with one subfolder per year (e.g. 2019/) containing Base_(hour|day|month|fullrun).nc",
+        ),
+    ],
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Print more info about each file"),
+    ] = False,
+    report_dir: Annotated[
+        Path,
+        typer.Option(
+            "--report-dir",
+            help="Folder where a UTC-timestamped JSON report of the check results is written",
+        ),
+    ] = Path("reports"),
+    skip_read: Annotated[
+        bool,
+        typer.Option(
+            "--skip-read",
+            help="Skip the final stage that reads variables with pyaerocom (loads data, slow and memory hungry for big files)",
+        ),
+    ] = False,
+):
+    """Check EMEP MSC-W output (Base_{freq}.nc in year subfolders)."""
+    print(":recycling_symbol: Looking for EMEP files:")
+    files_per_folder, warnings, errors = find_emep_files(model_dir)
+    for warning in warnings:
+        print_warning(warning)
+    if errors:
+        for error in errors:
+            print_error(error)
+        write_report(report_dir, model_dir, {"files": errors}, warnings)
+        raise typer.Exit(code=1)
+    n_files = sum(len(f) for f in files_per_folder.values())
+    print_success(f"Found {n_files} files in {len(files_per_folder)} year folders")
+
+    print(":recycling_symbol: Checking EMEP files with xarray")
+    file_errors: dict[str, list[str]] = {}
+    grids: dict[Path, tuple[np.ndarray, np.ndarray] | None] = {}
+    variables: dict[Path, list[str]] = {}
+    for path in (p for files in files_per_folder.values() for p in files):
+        label = f"{path.parent.name}/{path.name}"
+        if verbose:
+            print_debug(f"Checking file {label}")
+        errors, file_warnings, variables[path], grids[path] = check_emep_file(path)
+        file_errors[label] = errors
+        for warning in file_warnings:
+            print_warning(f"{label}: {warning}")
+            warnings.append(f"{label}: {warning}")
+        for error in errors:
+            print_error(f"{label}: {error}")
+
+    for label, errors in check_emep_folder_consistency(files_per_folder, grids, variables).items():
+        file_errors[label] = errors
+        for error in errors:
+            print_error(f"{label}: {error}")
+
+    if any(file_errors.values()):
+        write_report(report_dir, model_dir, file_errors, warnings)
+        print_error("Check failed due to the above errors")
+        raise typer.Exit(code=1)
+    print_success("Found no problems using xarray")
+
+    if not skip_read:
+        print(":recycling_symbol: Trying to read variables with pyaerocom (ReadMscwCtm)")
+        failures = read_emep_variables(model_dir, variables)
+        file_errors.update(failures)
+        for label, errors in failures.items():
+            print_error(f"{label}: {errors[0]}")
+    write_report(report_dir, model_dir, file_errors, warnings)
+    if any(file_errors.values()):
+        print_error("Check failed due to the above errors")
+        raise typer.Exit(code=1)
+    print_success("Everything worked! Files are still not guaranteed to work, but the chances have increased")
 
 
 if __name__ == "__main__":

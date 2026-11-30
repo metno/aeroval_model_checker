@@ -73,18 +73,18 @@ def check_timesteps(data: xr.Dataset, year: int, freq: str) -> list[str]:
         return [*errors, "Time values could not be decoded as dates (check units/calendar)"]
     if years != {year}:
         errors.append(f"Timestamps span years {sorted(years)}, expected only {year}")
-    if len(times) > 1 and not _is_sorted_unique(times):
+    if len(times) > 1 and not is_strictly_increasing(times):
         errors.append("Timestamps are not strictly increasing")
     return errors
 
 
-def _is_sorted_unique(times: np.ndarray) -> bool:
+def is_strictly_increasing(times: np.ndarray) -> bool:
     """Return True if ``times`` is strictly increasing."""
     values = times.tolist()
     return all(a < b for a, b in pairwise(values))
 
 
-def _find_coord(data: xr.Dataset, names: tuple[str, ...]) -> str | None:
+def find_coord(data: xr.Dataset, names: tuple[str, ...]) -> str | None:
     """Return the first coordinate name in ``data`` that is in ``names``."""
     return next((str(c) for c in data.coords if str(c) in names), None)
 
@@ -103,7 +103,7 @@ def check_lat_lon(data: xr.Dataset) -> list[str]:
         ("latitude", LAT_NAMES, LAT_RANGE),
         ("longitude", LON_NAMES, LON_RANGE),
     ):
-        name = _find_coord(data, names)
+        name = find_coord(data, names)
         if name is None:
             errors.append(f"Missing {label} coordinate (expected one of {names})")
             continue
@@ -136,7 +136,7 @@ def check_dim_order(data: xr.Dataset, var: str) -> list[str]:
         List of error messages.
     """
     dims = tuple(str(d) for d in data[var].dims)
-    lat, lon = _find_coord(data, LAT_NAMES), _find_coord(data, LON_NAMES)
+    lat, lon = find_coord(data, LAT_NAMES), find_coord(data, LON_NAMES)
     if lat is None or lon is None:
         return []  # reported by check_lat_lon
     expected = (EXPECTED_DIM_ORDER[0], lat, lon)

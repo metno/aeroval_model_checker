@@ -61,6 +61,10 @@ def print_success(msg: str):
     print(f"[bold green]{msg}[/bold green] :green_circle:")
 
 
+def print_warning(msg: str):
+    print(f"[bold yellow]{msg}[/bold yellow] :warning:")
+
+
 def print_debug(msg: str):
     print(f"[yellow] {msg} [/yellow]")
 
@@ -180,13 +184,19 @@ def _check_unit_convertible(
     return []
 
 
-def write_report(report_dir: Path, model_dir: Path, file_errors: dict[str, list[str]]) -> Path:
+def write_report(
+    report_dir: Path,
+    model_dir: Path,
+    file_errors: dict[str, list[str]],
+    warnings: list[str] | None = None,
+) -> Path:
     """Write the per-file check results as a UTC-timestamped JSON file.
 
     Args:
         report_dir: Folder to write to (created if missing).
         model_dir: Folder that was checked.
         file_errors: Mapping from file name to list of error messages.
+        warnings: Optional warnings (not failures) to include in the report.
 
     Returns:
         Path of the written report.
@@ -196,6 +206,7 @@ def write_report(report_dir: Path, model_dir: Path, file_errors: dict[str, list[
     path = report_dir / f"{stamp}_aeroval_model_checker_report.json"
     report = {
         "model_dir": str(model_dir),
+        "warnings": warnings or [],
         "n_files": len(file_errors),
         "n_files_with_errors": sum(1 for e in file_errors.values() if e),
         "files": {name: {"passed": not errs, "errors": errs} for name, errs in file_errors.items()},
