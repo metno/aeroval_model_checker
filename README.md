@@ -38,6 +38,7 @@ aeroval_model_checker emep <folder with year subfolders> [-v] [--skip-read] [--r
 
 - `-v` for verbose output
 - `--report-dir PATH` folder for the JSON report
+- `-f` / `--only-failures` print only errors, warnings and a final summary (all files are always checked, never stops at the first failing file; exit code 1 on any failure). Available for both `aerocom` and `emep`
 - `-s` for stricter check. Might tell you that some variables are not supported. Variables with vmr(...) and conc(...) might be added to pyaerocom later, but might give error now
 
 

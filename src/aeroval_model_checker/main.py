@@ -2,8 +2,6 @@ import numpy as np
 import typer
 from typing import Annotated
 from pathlib import Path
-from rich import print
-import pyaerocom as pya
 
 from aeroval_model_checker.emep import (
     check_emep_file,
@@ -13,7 +11,10 @@ from aeroval_model_checker.emep import (
 )
 from aeroval_model_checker.utils import (
     print_error,
+    print_stage,
     print_success,
+    print_summary,
+    set_only_failures,
     filename_checker,
     print_debug,
     print_warning,
@@ -24,6 +25,63 @@ from aeroval_model_checker.utils import (
 )
 
 app = typer.Typer(help="Check model files before running them in pyaerocom.", no_args_is_help=True)
+
+
+def check_filenames(
+    model_files: list[Path], strict: bool, verbose: bool
+) -> tuple[dict[str, list[str]], list[Path], list[str]]:
+    """Check all file names without stopping at the first failure.
+
+    Args:
+        model_files: Files to check.
+        strict: Passed to ``filename_checker``.
+        verbose: Print each file name that is checked.
+
+    Returns:
+        Tuple (errors per file name, files with a usable name, variable names of those files).
+    """
+    file_errors: dict[str, list[str]] = {model.name: [] for model in model_files}
+    valid_files: list[Path] = []
+    file_vars: list[str] = []
+    found_model = ""
+    for model in model_files:
+        if verbose:
+            print_debug(f"Checking file {model.stem}")
+        metadata, error = filename_checker(model.stem, strict)
+        if error != "":
+            file_errors[model.name].append(error)
+        if metadata is None:
+            continue
+        valid_files.append(model)
+        file_vars.append(metadata["poll"])
+        found_model = found_model or metadata["model"]
+        if found_model != metadata["model"]:
+            file_errors[model.name].append(
+                f"Found more than one model in folder: {found_model} and {metadata['model']}. Place in two different folders."
+            )
+    return file_errors, valid_files, file_vars
+
+
+def read_all_variables(reader: object, file_vars: list[str], verbose: bool) -> int:
+    """Try to read every variable of the files with pyaerocom, without stopping at failures.
+
+    Args:
+        reader: Initialised pyaerocom gridded reader.
+        file_vars: Variable names found in the file names.
+        verbose: Print each variable that is loaded.
+
+    Returns:
+        Number of variables that failed to read.
+    """
+    failures = 0
+    for v in sorted(set(reader.vars_provided) & set(file_vars)):  # type: ignore[attr-defined]
+        if verbose:
+            print_debug(f"Trying to load {v}")
+        _, error = try_read(reader, v, verbose)  # type: ignore[arg-type]
+        if error != "":
+            print_error(f"{v}: {error}")
+            failures += 1
+    return failures
 
 
 @app.command()
@@ -57,114 +115,71 @@ def aerocom(
             help="Folder where a UTC-timestamped JSON report of the per-file xarray check results is written",
         ),
     ] = Path("reports"),
+    only_failures: Annotated[
+        bool,
+        typer.Option(
+            "--only-failures",
+            "-f",
+            help="Only print errors, warnings and a final summary (all files are always checked)",
+        ),
+    ] = False,
 ):
-    """Check aerocom3 model files (aerocom3_MODEL_VAR_LAYER_YEAR_FREQ.nc)."""
-    success = True
-    # Checking model directory
-    print(":recycling_symbol: Looking for Models:")
+    """Check aerocom3 model files (aerocom3_MODEL_VAR_LAYER_YEAR_FREQ.nc). All files are always checked."""
+    set_only_failures(only_failures)
+    print_stage("Looking for Models:")
     if not model_dir.is_dir():
         print_error("The given model dir is not a dir")
-        return
+        raise typer.Exit(code=1)
 
-    model_files = list(model_dir.glob("*.nc"))
-
-    if len(list(model_files)) == 0:
+    model_files = sorted(model_dir.glob("*.nc"))
+    if len(model_files) == 0:
         print_error("Could not find any files in model dir")
-        return
+        raise typer.Exit(code=1)
+    print_success(f"Found {len(model_files)} files")
 
-    print_success(f"Found {len(list(model_files))} files")
+    print_stage("Checking Filenames:")
+    file_errors, valid_files, file_vars = check_filenames(model_files, strict, verbose)
+    for name, errors in file_errors.items():
+        for error in errors:
+            print_error(f"{name}: {error}")
+    if not any(file_errors.values()):
+        print_success("All Filenames Look Good!")
 
-    # Checking of filenames
-    found_model = ""
-    file_vars = []
-    print(":recycling_symbol: Checking Filenames:")
-    for model in model_files:
+    # Read modelfiles with xarray (only files with a usable name)
+    print_stage("Checking Model Files with Xarray")
+    for model in valid_files:
         if verbose:
             print_debug(f"Checking file {model.stem}")
-        metadata, error = filename_checker(model.stem, strict)
-        if error != "":
-            print_error(error)
-            success = False
-            if strict:
-                return
-
-        file_vars.append(metadata["poll"])
-
-        if found_model == "":
-            found_model = metadata["model"]
-
-        if found_model != metadata["model"]:
-            print_error(
-                f"Found more than one model in folder: {found_model} and {metadata['model']}. Place in two different folders."
-            )
-            success = False
-            if strict:
-                return
-
-    if not success:
-        print_error("Check failed due to the above errors")
-        return
-
-    print_success("All Filenames Look Good!")
-
-    # Read modelfiles with xarray
-    print(":recycling_symbol: Checking Model Files with Xarray")
-    file_errors: dict[str, list[str]] = {}
-    for model in model_files:
-        if verbose:
-            print_debug(f"Checking file {model.stem}")
-
         errors = check_modeldata(model, strict)
-        file_errors[model.name] = errors
-
+        file_errors[model.name] += errors
         for error in errors:
             print_error(f"{model.name}: {error}")
-            success = False
-        if errors and strict:
-            break
     write_report(report_dir, model_dir, file_errors)
-    if not success:
-        print_error("Check failed due to the above errors")
-        return
-
+    n_failed = sum(1 for errors in file_errors.values() if errors)
+    if n_failed:
+        print_error(
+            f"Check failed: {n_failed} of {len(model_files)} files have errors. Skipping the pyaerocom reader stage"
+        )
+        raise typer.Exit(code=1)
     print_success("Found no problems using xarray")
+
     # Initialize Pyaerocom
-    print(":recycling_symbol: Trying to Initiate Pyaerocom Reader with model")
-
+    print_stage("Trying to Initiate Pyaerocom Reader with model")
     reader, error = init_pya(model_dir)
-
     if error != "":
         print_error(f"Failed to initial pyaerocom reader due to error: {error}")
-        return
-
+        raise typer.Exit(code=1)
     if verbose:
         print_debug(f"{reader}")
     print_success("Managed to initial Pyaerocom Reader")
 
-    # Reading
-    print(":recycling_symbol: Trying to Read Model Data")
-    reader_vars = reader.vars_provided
-
-    intersect_vars = set(reader_vars) & set(file_vars)
-
-    for v in intersect_vars:
-        if verbose:
-            print_debug(f"Trying to load {v}")
-
-        data, error = try_read(reader, v, verbose)
-
-        if error != "":
-            print_error(error)
-            success = False
-            if strict:
-                return
-    if not success:
-        print_error("Check failed due to the above errors")
-        return
-
-    print_success(
-        "Everything worked! File is still not guaranteed to work, but the chances have increased :fireworks:"
-    )
+    # Reading: try all variables, do not stop at the first failure
+    print_stage("Trying to Read Model Data")
+    read_failures = read_all_variables(reader, file_vars, verbose)
+    if read_failures:
+        print_error(f"Check failed: {read_failures} variables could not be read by pyaerocom")
+        raise typer.Exit(code=1)
+    print_summary("Everything worked! File is still not guaranteed to work, but the chances have increased")
 
 
 @app.command()
@@ -186,6 +201,14 @@ def emep(
             help="Folder where a UTC-timestamped JSON report of the check results is written",
         ),
     ] = Path("reports"),
+    only_failures: Annotated[
+        bool,
+        typer.Option(
+            "--only-failures",
+            "-f",
+            help="Only print errors, warnings and a final summary (all files are always checked)",
+        ),
+    ] = False,
     skip_read: Annotated[
         bool,
         typer.Option(
@@ -195,7 +218,8 @@ def emep(
     ] = False,
 ):
     """Check EMEP MSC-W output (Base_{freq}.nc in year subfolders)."""
-    print(":recycling_symbol: Looking for EMEP files:")
+    set_only_failures(only_failures)
+    print_stage("Looking for EMEP files:")
     files_per_folder, warnings, errors = find_emep_files(model_dir)
     for warning in warnings:
         print_warning(warning)
@@ -207,7 +231,7 @@ def emep(
     n_files = sum(len(f) for f in files_per_folder.values())
     print_success(f"Found {n_files} files in {len(files_per_folder)} year folders")
 
-    print(":recycling_symbol: Checking EMEP files with xarray")
+    print_stage("Checking EMEP files with xarray")
     file_errors: dict[str, list[str]] = {}
     grids: dict[Path, tuple[np.ndarray, np.ndarray] | None] = {}
     variables: dict[Path, list[str]] = {}
@@ -235,7 +259,7 @@ def emep(
     print_success("Found no problems using xarray")
 
     if not skip_read:
-        print(":recycling_symbol: Trying to read variables with pyaerocom (ReadMscwCtm)")
+        print_stage("Trying to read variables with pyaerocom (ReadMscwCtm)")
         failures = read_emep_variables(model_dir, variables)
         file_errors.update(failures)
         for label, errors in failures.items():
@@ -244,7 +268,7 @@ def emep(
     if any(file_errors.values()):
         print_error("Check failed due to the above errors")
         raise typer.Exit(code=1)
-    print_success("Everything worked! Files are still not guaranteed to work, but the chances have increased")
+    print_summary("Everything worked! Files are still not guaranteed to work, but the chances have increased")
 
 
 if __name__ == "__main__":

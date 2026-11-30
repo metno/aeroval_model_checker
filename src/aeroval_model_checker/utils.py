@@ -53,12 +53,32 @@ VALID_LAYER = ["Surface", "Column"]
 VALID_FREQ = ["daily", "hourly", "monthly"]
 
 
+_ONLY_FAILURES = False
+
+
+def set_only_failures(value: bool) -> None:
+    """Set whether only errors, warnings and the final summary are printed."""
+    global _ONLY_FAILURES  # noqa: PLW0603 - simple module-level output switch
+    _ONLY_FAILURES = value
+
+
 def print_error(msg: str):
     print(f"[bold red]{msg}[/bold red] :red_circle:")
 
 
 def print_success(msg: str):
+    if not _ONLY_FAILURES:
+        print(f"[bold green]{msg}[/bold green] :green_circle:")
+
+
+def print_summary(msg: str):
+    """Print the final success line, also in only-failures mode."""
     print(f"[bold green]{msg}[/bold green] :green_circle:")
+
+
+def print_stage(msg: str):
+    if not _ONLY_FAILURES:
+        print(f":recycling_symbol: {msg}")
 
 
 def print_warning(msg: str):
@@ -66,7 +86,8 @@ def print_warning(msg: str):
 
 
 def print_debug(msg: str):
-    print(f"[yellow] {msg} [/yellow]")
+    if not _ONLY_FAILURES:
+        print(f"[yellow] {msg} [/yellow]")
 
 
 def filename_checker(filename: str, strict: bool) -> tuple[dict | None, str]:

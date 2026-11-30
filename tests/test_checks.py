@@ -76,4 +76,25 @@ def test_filename_without_frequency_fails() -> None:
     assert meta is not None and error == ""
 
 
+def test_aerocom_cli_checks_all_files_and_reports_every_failure(tmp_path) -> None:
+    from typer.testing import CliRunner
+
+    from aeroval_model_checker.main import app
+
+    good = make_dataset(365, 2019, "D").rename({"concpm25": "concfoo"})
+    good["concfoo"].attrs["units"] = "ug m-3"
+    good.to_netcdf(tmp_path / "aerocom3_MODEL_concfoo_Surface_2019_daily.nc")
+    good.to_netcdf(tmp_path / "aerocom3_MODEL_concfoo_Surface_2019.nc")  # no frequency
+    short = good.isel(time=slice(0, 300))
+    short.to_netcdf(tmp_path / "aerocom3_MODEL_concbar_Surface_2019_daily.nc")  # wrong var name and steps
+    result = CliRunner().invoke(
+        app, ["aerocom", str(tmp_path), "-f", "--report-dir", str(tmp_path / "rep")]
+    )
+    assert result.exit_code == 1, result.output
+    assert "Traceback" not in result.output
+    assert "aerocom3_MODEL_concfoo_Surface_2019.nc: File name is wrong" in result.output
+    assert "concbar_Surface_2019_daily.nc: Incorrect number of timesteps" in result.output
+    assert "Found 3 files" not in result.output  # only failures are printed
+
+
 # %%
