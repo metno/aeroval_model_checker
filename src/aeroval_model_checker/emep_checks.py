@@ -7,6 +7,7 @@ strings (empty list means the check passed).
 
 import calendar
 import re
+from pathlib import PurePath
 
 import numpy as np
 import xarray as xr
@@ -26,7 +27,14 @@ FREQ_CODES = {
     "fullrun": "yearly",
 }
 FILE_PATTERN = re.compile(rf"^Base_({'|'.join(FREQ_CODES)})\.nc$")
+# Remote buckets hold Zarr stores instead of netcdf files
+ZARR_FILE_PATTERN = re.compile(rf"^Base_({'|'.join(FREQ_CODES)})\.zarr$")
+# Flat stores in buckets: <model name>_<year>_<ts_type>.zarr, e.g. EMEP_2021_daily.zarr
+FLAT_ZARR_PATTERN = re.compile(
+    rf"^.+_((?:19|20)\d\d)_({'|'.join(FREQ_CODES.values())})\.zarr$"
+)
 YEAR_PATTERN = re.compile(r".*((?:19|20)\d\d).*")
+REVERSE_FREQ_CODES = {v: k for k, v in FREQ_CODES.items()}
 # Time steps in a full non-leap year; leap years add one day (see max_timesteps)
 FULL_YEAR_TIMESTEPS = {"hour": 8760, "day": 365, "month": 12, "fullrun": 1}
 STEPS_PER_DAY = {"hour": 24, "day": 1}
@@ -44,9 +52,31 @@ def freq_code_from_filename(filename: str) -> str:
     Returns:
         Frequency code.
     """
-    match = FILE_PATTERN.match(filename)
-    assert match is not None, f"{filename} does not match {FILE_PATTERN.pattern}"
+    flat = FLAT_ZARR_PATTERN.match(filename)
+    if flat is not None:
+        return REVERSE_FREQ_CODES[flat.group(2)]
+    match = FILE_PATTERN.match(filename) or ZARR_FILE_PATTERN.match(filename)
+    assert match is not None, (
+        f"{filename} does not match {FILE_PATTERN.pattern}, {ZARR_FILE_PATTERN.pattern} or {FLAT_ZARR_PATTERN.pattern}"
+    )
     return match.group(1)
+
+
+def year_of_file(path: PurePath) -> int:
+    """Return the year of a file: from the name for flat stores, else from the year folder.
+
+    Args:
+        path: Path of an EMEP file or store.
+
+    Returns:
+        The year.
+    """
+    flat = FLAT_ZARR_PATTERN.match(path.name)
+    if flat is not None:
+        return int(flat.group(1))
+    year_match = YEAR_PATTERN.match(path.parent.name)
+    assert year_match is not None, f"{path.parent.name} is not a year folder"
+    return int(year_match.group(1))
 
 
 def emep_data_variables(data: xr.Dataset) -> list[str]:
@@ -59,12 +89,16 @@ def emep_data_variables(data: xr.Dataset) -> list[str]:
         Variable names.
     """
     grid_mappings = {
-        str(v.attrs["grid_mapping"]) for v in data.data_vars.values() if "grid_mapping" in v.attrs
+        str(v.attrs["grid_mapping"])
+        for v in data.data_vars.values()
+        if "grid_mapping" in v.attrs
     }
     return [
         str(name)
         for name, var in data.data_vars.items()
-        if name not in grid_mappings and var.ndim > 0 and not str(name).endswith(("_bnds", "_bounds"))
+        if name not in grid_mappings
+        and var.ndim > 0
+        and not str(name).endswith(("_bnds", "_bounds"))
     ]
 
 
@@ -128,7 +162,9 @@ def check_emep_timesteps(
         )
     other = sorted({t.year for t in outside if not _is_next_year_start(t, year)})
     if other:
-        errors.append(f"Timestamps in years {other}, expected only {year} (the year folder)")
+        errors.append(
+            f"Timestamps in years {other}, expected only {year} (the year folder)"
+        )
     full = max_timesteps(freq_code, year)
     if len(times) > full:
         errors.append(
@@ -136,7 +172,7 @@ def check_emep_timesteps(
         )
     elif len(times) < full:
         warnings.append(
-            f"Fewer timesteps than a full year for Base_{freq_code}.nc in {year}: got {len(times)}, expected {full}"
+            f"Fewer timesteps than a full year of {FREQ_CODES[freq_code]} data in {year}: got {len(times)}, expected {full}"
         )
     if len(times) > 1 and not is_strictly_increasing(times):
         errors.append("Timestamps are not strictly increasing")
@@ -189,7 +225,9 @@ def get_grid(data: xr.Dataset) -> tuple[np.ndarray, np.ndarray] | None:
     return data.coords[lat].values.astype(float), data.coords[lon].values.astype(float)
 
 
-def check_same_grid(grids: dict[str, tuple[np.ndarray, np.ndarray] | None]) -> list[str]:
+def check_same_grid(
+    grids: dict[str, tuple[np.ndarray, np.ndarray] | None],
+) -> list[str]:
     """Check that all files share the grid of the first file that has one.
 
     Args:

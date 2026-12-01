@@ -6,6 +6,7 @@ several GB. Each check takes an ``xarray.Dataset`` and returns a list of error s
 (empty list means the check passed).
 """
 
+import calendar
 from itertools import pairwise
 
 import numpy as np
@@ -13,7 +14,9 @@ import xarray as xr
 
 # Vertical dimension names that must not appear: files must contain a single level.
 FORBIDDEN_LEVEL_NAMES = ("lev", "level")
+# Timesteps in a non-leap year; leap years add one day for daily and hourly (see expected_timesteps)
 NUMBER_TIMESTEPS = {"hourly": 8760, "daily": 365, "monthly": 12}
+STEPS_PER_LEAP_DAY = {"hourly": 24, "daily": 1, "monthly": 0}
 LAT_NAMES = ("lat", "latitude")
 LON_NAMES = ("lon", "longitude")
 EXPECTED_DIM_ORDER = ("time", "lat", "lon")
@@ -39,11 +42,18 @@ def check_no_level_dim(data: xr.Dataset) -> list[str]:
     return []
 
 
+def expected_timesteps(year: int, freq: str) -> int:
+    """Return the number of timesteps in a full year (366/8784 for daily/hourly in leap years)."""
+    assert freq in NUMBER_TIMESTEPS, f"Unknown frequency {freq}"
+    leap_steps = STEPS_PER_LEAP_DAY[freq] if calendar.isleap(year) else 0
+    return NUMBER_TIMESTEPS[freq] + leap_steps
+
+
 def check_timesteps(data: xr.Dataset, year: int, freq: str) -> list[str]:
     """Check that the file contains exactly one year of timesteps.
 
-    The number of timesteps must match the frequency exactly (365 daily, 8760 hourly,
-    12 monthly, no leap-year adjustment) and every timestamp must lie in ``year``.
+    The number of timesteps must match the frequency exactly (365/366 daily, 8760/8784 hourly,
+    12 monthly, leap-year aware) and every timestamp must lie in ``year``.
 
     Args:
         data: Opened dataset (time decoded).
@@ -61,7 +71,7 @@ def check_timesteps(data: xr.Dataset, year: int, freq: str) -> list[str]:
         return [f"Time must be 1-dimensional, got {times.ndim} dimensions"]
 
     errors = []
-    expected = NUMBER_TIMESTEPS[freq]
+    expected = expected_timesteps(year, freq)
     if len(times) != expected:
         errors.append(
             f"Incorrect number of timesteps in file. Expected exactly {expected}, got {len(times)}. "
@@ -70,7 +80,10 @@ def check_timesteps(data: xr.Dataset, year: int, freq: str) -> list[str]:
     try:
         years = {t.year for t in times.tolist()}
     except AttributeError:
-        return [*errors, "Time values could not be decoded as dates (check units/calendar)"]
+        return [
+            *errors,
+            "Time values could not be decoded as dates (check units/calendar)",
+        ]
     if years != {year}:
         errors.append(f"Timestamps span years {sorted(years)}, expected only {year}")
     if len(times) > 1 and not is_strictly_increasing(times):
@@ -108,8 +121,13 @@ def check_lat_lon(data: xr.Dataset) -> list[str]:
             errors.append(f"Missing {label} coordinate (expected one of {names})")
             continue
         coord = data.coords[name]
-        if label not in (coord.attrs.get("standard_name"), coord.attrs.get("long_name")):
-            errors.append(f"Coordinate {name} has neither standard_name nor long_name '{label}'")
+        if label not in (
+            coord.attrs.get("standard_name"),
+            coord.attrs.get("long_name"),
+        ):
+            errors.append(
+                f"Coordinate {name} has neither standard_name nor long_name '{label}'"
+            )
         if coord.ndim != 1:
             errors.append(f"Coordinate {name} must be 1-dimensional, got {coord.ndim}")
             continue
@@ -120,7 +138,9 @@ def check_lat_lon(data: xr.Dataset) -> list[str]:
             errors.append(
                 f"Coordinate {name} outside [{low}, {high}]: min={values.min()}, max={values.max()}"
             )
-        elif len(values) > 1 and not (np.all(np.diff(values) > 0) or np.all(np.diff(values) < 0)):
+        elif len(values) > 1 and not (
+            np.all(np.diff(values) > 0) or np.all(np.diff(values) < 0)
+        ):
             errors.append(f"Coordinate {name} is not strictly monotonic")
     return errors
 

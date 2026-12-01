@@ -3,28 +3,40 @@
 
 from pathlib import Path
 
+import fsspec
 import numpy as np
 import pandas as pd
 import xarray as xr
 from typer.testing import CliRunner
 
-from aeroval_model_checker.emep import check_emep_file, find_emep_files
+from aeroval_model_checker.emep import (
+    check_emep_file,
+    find_emep_files,
+    find_emep_stores,
+)
 from aeroval_model_checker.emep_checks import (
     check_emep_timesteps,
     check_same_grid,
+    freq_code_from_filename,
     max_timesteps,
 )
 from aeroval_model_checker.main import app
+from aeroval_model_checker.remote import RemoteSource
 
 VAR = "SURF_ug_PM25_rh50"
 
 
 def write_emep_file(
-    folder: Path, name: str = "Base_month.nc", n_time: int = 12, units: str | None = "ug/m3"
+    folder: Path,
+    name: str = "Base_month.nc",
+    n_time: int = 12,
+    units: str | None = "ug/m3",
 ) -> Path:
     """Write a tiny EMEP-like file with one variable (time, lat, lon)."""
     folder.mkdir(parents=True, exist_ok=True)
-    time = pd.date_range("2019-01-01", periods=n_time, freq="MS") + pd.Timedelta(days=14)
+    time = pd.date_range("2019-01-01", periods=n_time, freq="MS") + pd.Timedelta(
+        days=14
+    )
     attrs = {} if units is None else {"units": units}
     var = xr.DataArray(
         np.ones((n_time, 3, 4), dtype="float32"),
@@ -40,7 +52,9 @@ def write_emep_file(
 
 
 def test_valid_file_passes(tmp_path: Path) -> None:
-    errors, warnings, variables, grid = check_emep_file(write_emep_file(tmp_path / "2019"))
+    errors, warnings, variables, grid = check_emep_file(
+        write_emep_file(tmp_path / "2019")
+    )
     assert errors == []
     assert warnings == []
     assert variables == [VAR]
@@ -48,7 +62,9 @@ def test_valid_file_passes(tmp_path: Path) -> None:
 
 
 def test_fewer_timesteps_only_warns(tmp_path: Path) -> None:
-    errors, warnings, _, _ = check_emep_file(write_emep_file(tmp_path / "2019", n_time=11))
+    errors, warnings, _, _ = check_emep_file(
+        write_emep_file(tmp_path / "2019", n_time=11)
+    )
     assert errors == []
     assert any("Fewer timesteps" in w for w in warnings)
 
@@ -56,7 +72,9 @@ def test_fewer_timesteps_only_warns(tmp_path: Path) -> None:
 def test_too_many_timesteps_or_wrong_year_is_error(tmp_path: Path) -> None:
     errors, _, _, _ = check_emep_file(write_emep_file(tmp_path / "2019", n_time=13))
     assert any("Too many timesteps" in e for e in errors)
-    errors, _, _, _ = check_emep_file(write_emep_file(tmp_path / "2020"))  # data are from 2019
+    errors, _, _, _ = check_emep_file(
+        write_emep_file(tmp_path / "2020")
+    )  # data are from 2019
     assert any("expected only 2020" in e for e in errors)
 
 
@@ -110,17 +128,67 @@ def test_different_grids_detected() -> None:
 def test_cli_end_to_end(tmp_path: Path) -> None:
     write_emep_file(tmp_path / "data" / "2019")
     runner = CliRunner()
-    ok = runner.invoke(app, ["emep", str(tmp_path / "data"), "--report-dir", str(tmp_path / "rep")])
+    ok = runner.invoke(
+        app, ["emep", str(tmp_path / "data"), "--report-dir", str(tmp_path / "rep")]
+    )
     assert ok.exit_code == 0, ok.output
     short = write_emep_file(tmp_path / "short" / "2019", n_time=11)
     assert short.exists()
-    warned = runner.invoke(app, ["emep", str(tmp_path / "short"), "--report-dir", str(tmp_path / "rep")])
+    warned = runner.invoke(
+        app, ["emep", str(tmp_path / "short"), "--report-dir", str(tmp_path / "rep")]
+    )
     assert warned.exit_code == 0, warned.output
     assert len(list((tmp_path / "rep").glob("*_report.json"))) == 1
 
     write_emep_file(tmp_path / "bad" / "2020")  # 2019 data in a 2020 folder
-    bad = runner.invoke(app, ["emep", str(tmp_path / "bad"), "--report-dir", str(tmp_path / "rep")])
+    bad = runner.invoke(
+        app, ["emep", str(tmp_path / "bad"), "--report-dir", str(tmp_path / "rep")]
+    )
     assert bad.exit_code == 1
 
 
+def test_emep_bucket_stores(tmp_path: Path) -> None:
+    """Zarr stores in year folders are found and checked; a local filesystem stands in for S3."""
+    nc_file = write_emep_file(tmp_path / "src")
+    with xr.open_dataset(nc_file) as ds:
+        ds.to_zarr(tmp_path / "2019" / "Base_month.zarr", consolidated=False)
+    (tmp_path / "2019" / "Base_week.zarr").mkdir()
+    (tmp_path / "notes").mkdir()
+    fs = fsspec.filesystem("file")
+    remote = RemoteSource(str(tmp_path / "2019" / ".."), {}, True, None, "test")
+    stores, warnings, errors = find_emep_stores(fs, remote)
+    assert not errors and len(warnings) >= 1
+    (store,) = [s for ss in stores.values() for s in ss if s.name == "Base_month.zarr"]
+    file_errors, _, variables, grid = check_emep_file(store, fs)
+    assert file_errors == [] and variables == [VAR] and grid is not None
+
+
 # %%
+
+
+def test_emep_flat_bucket_stores(tmp_path: Path) -> None:
+    """Flat <model>_<year>_<ts_type>.zarr stores: year and frequency come from the name."""
+    nc_file = write_emep_file(tmp_path / "src")
+    with xr.open_dataset(nc_file) as ds:
+        ds.to_zarr(tmp_path / "Holiday_plus_2019_monthly.zarr", consolidated=False)
+    (tmp_path / "Holiday_2019.zarr").mkdir()
+    fs = fsspec.filesystem("file")
+    remote = RemoteSource(str(tmp_path), {}, True, None, "test")
+    stores, warnings, errors = find_emep_stores(fs, remote)
+    assert not errors and len(warnings) == 2  # Holiday_2019.zarr and the src folder
+    ((_, files),) = stores.items()
+    assert [f.name for f in files] == ["Holiday_plus_2019_monthly.zarr"]
+    assert freq_code_from_filename(files[0].name) == "month"
+    assert check_emep_file(files[0], fs)[0] == []
+
+
+def test_emep_unlistable_bucket_exits_cleanly(tmp_path: Path, monkeypatch) -> None:
+    """Missing credentials give a one-line error and exit code 1, not a traceback."""
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # no .env here
+    result = CliRunner().invoke(
+        app, ["emep", "s3://some-bucket", "--report-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 1 and "Could not list" in result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)

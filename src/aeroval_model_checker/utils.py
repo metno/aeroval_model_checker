@@ -1,20 +1,16 @@
-from pathlib import Path
-from rich import print
-import pyaerocom as pya
-from iris.cube import Cube
-import xarray as xr
-
-from pyaerocom.units import Unit
-from pyaerocom.units.helpers import get_standard_unit
-
 import json
 import logging
-from datetime import UTC, datetime
-import traceback
-
-from functools import wraps
-
 import warnings
+from datetime import UTC, datetime
+from functools import wraps
+from pathlib import Path, PurePath
+
+import pyaerocom as pya
+import xarray as xr
+from iris.cube import Cube
+from pyaerocom.units import Unit
+from pyaerocom.units.helpers import get_standard_unit
+from rich import print
 
 from aeroval_model_checker.checks import (
     check_dim_order,
@@ -58,7 +54,7 @@ _ONLY_FAILURES = False
 
 def set_only_failures(value: bool) -> None:
     """Set whether only errors, warnings and the final summary are printed."""
-    global _ONLY_FAILURES  # noqa: PLW0603 - simple module-level output switch
+    global _ONLY_FAILURES
     _ONLY_FAILURES = value
 
 
@@ -160,18 +156,22 @@ def check_modeldata(modelfile: Path, strict: bool) -> list[str]:
     try:
         data = xr.open_dataset(modelfile, decode_timedelta=True, use_cftime=True)
     except Exception as e:
-        return [f"Could not open model file {modelfile} due to {str(e)}"]
+        return [f"Could not open model file {modelfile} due to {e!s}"]
 
     with data:
-        return _check_opened_dataset(data, modelfile, strict)
+        return check_opened_dataset(data, modelfile, strict)
 
 
-def _check_opened_dataset(data: xr.Dataset, modelfile: Path, strict: bool) -> list[str]:
+def check_opened_dataset(
+    data: xr.Dataset, modelfile: PurePath, strict: bool
+) -> list[str]:
     """Run all checks on an opened dataset, collecting every error found."""
     _, _, poll, _, year, freq = modelfile.stem.split("_")
 
-    errors = check_no_level_dim(data) + check_lat_lon(data) + check_timesteps(
-        data, int(year), freq
+    errors = (
+        check_no_level_dim(data)
+        + check_lat_lon(data)
+        + check_timesteps(data, int(year), freq)
     )
 
     if poll not in data:
@@ -187,7 +187,7 @@ def _check_opened_dataset(data: xr.Dataset, modelfile: Path, strict: bool) -> li
 
 
 def _check_unit_convertible(
-    data: xr.Dataset, poll: str, freq: str, modelfile: Path
+    data: xr.Dataset, poll: str, freq: str, modelfile: PurePath
 ) -> list[str]:
     """Check that the units of ``poll`` can be converted to the pyaerocom standard unit."""
     try:
@@ -200,7 +200,7 @@ def _check_unit_convertible(
             ]
     except Exception as e:
         return [
-            f"Something went wrong when trying to check the unit of the model file {modelfile}: {str(e)}"
+            f"Something went wrong when trying to check the unit of the model file {modelfile}: {e!s}"
         ]
     return []
 
@@ -230,7 +230,10 @@ def write_report(
         "warnings": warnings or [],
         "n_files": len(file_errors),
         "n_files_with_errors": sum(1 for e in file_errors.values() if e),
-        "files": {name: {"passed": not errs, "errors": errs} for name, errs in file_errors.items()},
+        "files": {
+            name: {"passed": not errs, "errors": errs}
+            for name, errs in file_errors.items()
+        },
     }
     path.write_text(json.dumps(report, indent=2))
     print_debug(f"Report written to {path}")
