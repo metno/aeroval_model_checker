@@ -5,11 +5,18 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pyaerocom>=0.36.0",
+    "pyaerocom @ git+https://github.com/metno/pyaerocom.git@s3-read",
     "rich>=14.3.2",
     "typer>=0.21.1",
     "xarray>=2026.1.0",
+    "attrs>=23.0.0",
+    "zarr>=3.0",
+    "s3fs>=2025.1.0",
+    "python-dotenv>=1.0",
 ]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "pylint", "flake8", "mypy", "codespell", "complexipy"]
 
 
 [project.scripts]

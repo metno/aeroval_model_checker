@@ -9,3 +9,6 @@ logs/
 
 # Virtual environments
 .venv
+.venv/
+reports/
+.env
