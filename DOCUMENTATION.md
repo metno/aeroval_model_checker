@@ -48,3 +48,24 @@
 
 ## `auto` command
 `detect.py` classifies names (`classify_names`) collected from a local path or bucket (`collect_local_names`, `collect_remote_names`; the root plus one level of year folders). Names starting with `aerocom3_` mean aerocom; EMEP name patterns from `emep_checks.py` mean EMEP. Exactly one kind must be found, otherwise the command exits 1. It then calls `aerocom(...)` or `emep(...)` with the forwarded options.
+
+## Python dataset API
+
+`aeroval_model_checker.api.check_dataset(dataset, basename, strict=False)` checks
+an already opened xarray Dataset using the same AeroCom filename and dataset
+checks as the CLI. It returns `(metadata, errors)`; callers must reject a dataset
+when `errors` is nonempty. Use an original six-component AeroCom `.nc` or `.zarr`
+basename, even when local storage uses a hashed filename.
+
+`aeroval_model_checker.api.check_emep_dataset(dataset, year, frequency)` runs the
+same EMEP checks as the folder/bucket CLI on one opened file or store (time axis,
+data variable dims/units, at least one variable pyaerocom can read) and returns
+`(variables, errors, warnings)`. `frequency` is `hourly`, `daily`, `monthly` or
+`yearly`; weekly is an error. An empty time axis is an error. The AUS runner uses it
+for native EMEP uploads so that results match the CLI.
+
+The caller owns opening/closing the dataset and resolving remote credentials.
+For time checks, decode using `xr.coders.CFDatetimeCoder(use_cftime=True)`.
+The AUS runner uses this interface for local NetCDF and registered S3 Zarr;
+it does not require credentials in the checker API or evaluation configuration.
+

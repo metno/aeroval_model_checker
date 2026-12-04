@@ -65,3 +65,9 @@ aeroval_model_checker emep <folder or s3://bucket[/prefix] or https://host/bucke
 aeroval_model_checker auto <folder|file|https://...|s3://...>
 ```
 Looks at the file names and runs the matching checker: `aerocom3_*` → `aerocom`; `Base_{freq}.nc/.zarr` or `<model>_<year>_<freq>.zarr` → `emep`. Mixed or unrecognised names exit with code 1. Accepts the options of both commands (`--strict` is aerocom only, `--skip-read` EMEP only).
+
+### Python API
+
+For checking an already opened xarray Dataset from Python, use
+`aeroval_model_checker.api.check_dataset` (AeroCom) or `check_emep_dataset` (EMEP); see `DOCUMENTATION.md`.
+

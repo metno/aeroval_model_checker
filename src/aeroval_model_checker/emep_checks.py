@@ -145,6 +145,8 @@ def check_emep_timesteps(
     times = data["time"].values
     if times.ndim != 1:
         return [f"Time must be 1-dimensional, got {times.ndim} dimensions"], []
+    if times.size == 0:
+        return ["Time dimension is empty"], []
     try:
         stamps = times.tolist()
         outside = [t for t in stamps if t.year != year]

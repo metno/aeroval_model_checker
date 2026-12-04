@@ -72,3 +72,16 @@
 **Actions:**
 - Added `detect.py` and an `auto` command (new sub-command rather than an option); tests in `tests/test_detect.py`
 **Outcome:** 32 tests pass, mypy/ruff clean; verified on both RGW buckets (emep → emep, cams2-83 → aerocom); mixed or unknown names exit 1.
+## 2026-12-01 — Reusable dataset checking for AUS
+**Prompt:** Replace the upload runner's CF checker and support S3 evaluations.
+**Actions:**
+- Added a public opened-dataset API and regression tests; documented filename and time-decoding requirements.
+**Outcome:** The runner can apply AeroCom checks to local NetCDF or lazily opened S3 Zarr without giving the checker credentials.
+
+## 2026-12-04 — EMEP validation uses the checker
+**Prompt:** Use aeroval-model-checker for EMEP in the runner too, so results are consistent with the checker CLI.
+**Actions:**
+- Checker: added `api.check_emep_dataset` (reuses `emep_checks`), empty time axis is now an error; tests added.
+- Runner: `aus_run/emep.py` now delegates errors/warnings to the checker, keeps only lat/lon check and metadata extraction; tests updated (checker wording, weekly rejected).
+- Updated checker/runner docs.
+**Outcome:** Checker 36 and runner 48 tests pass. Behaviour changes: weekly EMEP rejected; unit/dimension problems of single fields are warnings (field skipped). Runner needs the checker version with `check_emep_dataset` (pyproject installs from GitHub main).
