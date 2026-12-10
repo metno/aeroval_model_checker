@@ -85,3 +85,10 @@
 - Runner: `aus_run/emep.py` now delegates errors/warnings to the checker, keeps only lat/lon check and metadata extraction; tests updated (checker wording, weekly rejected).
 - Updated checker/runner docs.
 **Outcome:** Checker 36 and runner 48 tests pass. Behaviour changes: weekly EMEP rejected; unit/dimension problems of single fields are warnings (field skipped). Runner needs the checker version with `check_emep_dataset` (pyproject installs from GitHub main).
+
+## 2026-12-10 — CMIP7 support in the checker
+**Prompt:** Add support for CMIP files in the checker, like aerocom3 and EMEP files.
+**Actions:**
+- Added `cmip7_checks.py`, `cmip7.py`, the `cmip7` CLI command, `auto` detection, `api.check_cmip7_file_dataset`, `tests/test_cmip7.py`; updated README/DOCUMENTATION.
+- Ran it on the lustre files and the public bucket: both pass incl. the `ReadCmip7` reader stage.
+**Outcome:** 41 tests pass (plus 4 in test_detect); the reader stage is skipped with a warning where pyaerocom lacks `ReadCmip7`.

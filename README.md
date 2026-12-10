@@ -1,6 +1,6 @@
 # aeroval_model_checker
 
-Small tool for checking aerocom3 model data. Does not guarantee 100% that model files will work in pyaerocom, but it is a start...
+Small tool for checking aerocom3, EMEP and CMIP7 model data. Does not guarantee 100% that model files will work in pyaerocom, but it is a start...
 
 The checker is run on a folder containing the model files, and checks if
 
@@ -28,12 +28,13 @@ pip install git+https://github.com/metno/aeroval_model_checker
 
 ## Usage
 
-Two sub-commands select the file type to check: `aerocom` (aerocom3 files) and `emep` (EMEP MSC-W output).
+Three sub-commands select the file type to check: `aerocom` (aerocom3 files), `emep` (EMEP MSC-W output) and `cmip7` (CMIP7 files).
 
 
 ```
 aeroval_model_checker aerocom <folder, .nc file, or bucket URL> [-v] [-s] [--report-dir PATH]
 aeroval_model_checker emep <folder or s3://bucket[/prefix] or https://host/bucket> [-v] [--skip-read] [--report-dir PATH] [--env-file PATH]
+aeroval_model_checker cmip7 <folder or s3://bucket[/prefix] or https://host/bucket> [-v] [--skip-read] [--report-dir PATH] [--env-file PATH]
 ```
 
 ### Buckets (S3 / Ceph RGW, Zarr stores)
@@ -60,14 +61,25 @@ aeroval_model_checker emep <folder or s3://bucket[/prefix] or https://host/bucke
 - all files of one year share the same grid
 - pyaerocom `ReadMscwCtm` initialises and reads the first mapped variable of each file variable (`--skip-read` to skip; this loads data, so it is slow/memory hungry for big files)
 
+### CMIP7 checks
+
+`cmip7` expects `.nc` files or `.zarr` stores directly in the folder (or bucket/prefix), one variable each, named `<variable>_<branding>_<freq>_<region>_<grid>_<source>_<experiment>_<variant>_<start>-<end>` (freq `1hr|day|mon|yr`, start/end with 4, 6, 8, 10, 12 or 14 digits), as read by pyaerocom's `ReadCmip7`. In buckets only `.zarr` stores are checked (credentials/`--env-file` and public RGW URLs as for `aerocom`). Checks:
+
+- file name parses; unparsable `.nc`/`.zarr` names are errors, other files are ignored with a warning
+- time axis decodable, strictly increasing, all years inside the time range of the name, spacing matches the frequency (28-31 days for `mon` etc.); data covering fewer years than named only warns
+- the variable of the name is in the file, has exactly the dimensions time, lat, lon (no levels) and a `units` attribute; `variable_id` (if present) matches; 1-D, monotonic lat/lon in range
+- same grid for all files of one simulation; no overlapping/duplicate time ranges and no several brandings for one variable and frequency (errors, as `ReadCmip7` refuses them); gaps and several simulations in one location only warn (pyaerocom then needs `source_id`/`experiment_id`/`variant_label` in `model_kwargs`)
+- at least one variable is supported by pyaerocom (`cmip7_variables.toml`)
+- pyaerocom `ReadCmip7` initialises and reads each supported variable per simulation (`--skip-read` to skip; skipped with a warning if the installed pyaerocom has no `ReadCmip7`)
+
 ### Auto-detect the file type
 ```bash
 aeroval_model_checker auto <folder|file|https://...|s3://...>
 ```
-Looks at the file names and runs the matching checker: `aerocom3_*` → `aerocom`; `Base_{freq}.nc/.zarr` or `<model>_<year>_<freq>.zarr` → `emep`. Mixed or unrecognised names exit with code 1. Accepts the options of both commands (`--strict` is aerocom only, `--skip-read` EMEP only).
+Looks at the file names and runs the matching checker: `aerocom3_*` → `aerocom`; `Base_{freq}.nc/.zarr` or `<model>_<year>_<freq>.zarr` → `emep`; CMIP7 names (`..._<start>-<end>.nc/.zarr`) → `cmip7`. Mixed or unrecognised names exit with code 1. Accepts the options of both commands (`--strict` is aerocom only, `--skip-read` EMEP and CMIP7 only).
 
 ### Python API
 
 For checking an already opened xarray Dataset from Python, use
-`aeroval_model_checker.api.check_dataset` (AeroCom) or `check_emep_dataset` (EMEP); see `DOCUMENTATION.md`.
+`aeroval_model_checker.api.check_dataset` (AeroCom) or `check_emep_dataset` (EMEP) or `check_cmip7_file_dataset` (CMIP7); see `DOCUMENTATION.md`.
 

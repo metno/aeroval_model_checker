@@ -4,6 +4,8 @@
 - `src/aeroval_model_checker/main.py`: typer CLI, runs the stages (file names, xarray checks, pyaerocom reader).
 - `src/aeroval_model_checker/checks.py`: pure per-dataset check functions returning lists of error strings.
 - `src/aeroval_model_checker/emep_checks.py`: pure EMEP check functions (time, variables, grid).
+- `src/aeroval_model_checker/cmip7_checks.py`: pure CMIP7 check functions (file name, time, variable, cross-file).
+- `src/aeroval_model_checker/cmip7.py`: CMIP7 folder/bucket discovery, per-file checks, pyaerocom `ReadCmip7` reader stage.
 - `src/aeroval_model_checker/emep.py`: EMEP folder discovery, per-file checks, cross-file checks, pyaerocom reader stage.
 - `src/aeroval_model_checker/utils.py`: file-name check, orchestration (`check_modeldata`), pyaerocom helpers, JSON report.
 - `src/aeroval_model_checker/remote.py`: bucket support (URL parsing, `.env` settings, listing, zarr store checks, pyaerocom bucket reader).
@@ -15,7 +17,7 @@
 - Secrets only from `.env`/environment, never from the CLI, never printed (`RemoteSource.display` is safe to log).
 - The public bucket `https://rgw.met.no/6f4f...:my-aeroval.cams2-83` allows anonymous listing but denies `GetObject` (403), so contents could only be tested on local zarr stores in pytest.
 - `aerocom` cognitive complexity is 22 (was 19) because of the local/remote branching; kept, helpers already extracted.
-- pyaerocom is pinned to the `s3-read` branch (bucket support in `ReadGridded`) in `pyproject.toml`; switch back to a release once merged. `uv.lock` is stale until `uv lock` is run.
+- pyaerocom is pinned to the `s3-cmip` branch (bucket support in `ReadGridded`/`ReadMscwCtm` and `ReadCmip7`) in `pyproject.toml`; switch back to a release once merged. `uv.lock` is stale until `uv lock` is run.
 - pyaerocom s3-read review notes: see DISCUSSIONS_LOG.md.
 
 ## Decisions
@@ -69,3 +71,12 @@ For time checks, decode using `xr.coders.CFDatetimeCoder(use_cftime=True)`.
 The AUS runner uses this interface for local NetCDF and registered S3 Zarr;
 it does not require credentials in the checker API or evaluation configuration.
 
+
+## CMIP7 decisions (2026-12-10; modelled on the EMEP checker, rules mirror `ReadCmip7`)
+- Command `cmip7` (also picked by `auto`); flat layout only (files/stores directly in the folder or bucket/prefix), as in the NorESM3 data. Only `.zarr` in buckets.
+- Errors are what `ReadCmip7` would refuse: unparsable names, missing variable, extra dimensions, missing units, time outside the name's range, not increasing, overlap/duplicate ranges, several brandings, differing grids. Gaps, several simulations, fewer years than named, empty units and extra data variables only warn.
+- The file name frequency is verified against the time spacing (not only the count), which also works for cftime calendars without leap days.
+- The reader stage and variable-support check need pyaerocom with `ReadCmip7`; the checker pins pyaerocom to the `s3-cmip` branch, which has it; with a pyaerocom without `ReadCmip7` both are skipped with a warning. Verified 2026-12-10 in a fresh env installed from `s3-cmip` (45 tests pass; lustre files and public bucket pass incl. the reader stage). The filename regex is duplicated from pyaerocom on purpose so the checks work without it.
+- Tested on the real lustre files and the public bucket `my-aeroval.cmip7` (all pass, including the reader stage).
+- `cmip7()` has cognitive complexity 35 (like `emep` 31, `aerocom` 24): a linear sequence of stages; kept for consistency with the other commands.
+- `tests/test_detect.py` imports `tests.test_emep`, which collides with pyaerocom's own `tests` package when pyaerocom is installed editable (as in the shared VM venv); run it in an env without that, or the other tests with `--ignore=tests/test_detect.py`.

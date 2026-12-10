@@ -5,7 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pyaerocom @ git+https://github.com/metno/pyaerocom.git@s3-read",
+    "pyaerocom @ git+https://github.com/metno/pyaerocom.git@s3-cmip",
     "rich>=14.3.2",
     "typer>=0.21.1",
     "xarray>=2026.1.0",
