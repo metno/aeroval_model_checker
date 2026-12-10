@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import xarray as xr
 from pyaerocom.io.mscw_ctm.reader import ReadMscwCtm
 
+from aeroval_model_checker.cmip7_checks import check_cmip7_dataset, parse_cmip7_name
 from aeroval_model_checker.emep_checks import (
     REVERSE_FREQ_CODES,
     check_any_supported_variable,
@@ -67,6 +68,25 @@ def check_emep_dataset(
         set(variables), set(ReadMscwCtm().var_map.values())
     )
     return variables, errors, warnings
+
+
+def check_cmip7_file_dataset(
+    data: xr.Dataset, basename: str
+) -> tuple[dict | None, list[str], list[str]]:
+    """Validate one already-open CMIP7 file or Zarr store (same checks as the CLI).
+
+    Args:
+        data: Open dataset, time decoded with cftime. The caller owns its lifetime.
+        basename: Original CMIP7 file/store name, e.g. ``od550aer_tavg-u-hxy-u_mon_glb_g025_NorESM3-LM_historical_r1i1p1f1_2010-2019.nc``.
+
+    Returns:
+        Tuple (parsed name fields or None, errors, warnings).
+    """
+    name, errors = parse_cmip7_name(basename)
+    if name is None:
+        return None, errors, []
+    dataset_errors, warnings = check_cmip7_dataset(data, name)
+    return name._asdict(), errors + dataset_errors, warnings
 
 
 # %%
